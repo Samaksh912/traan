@@ -16,7 +16,7 @@ import 'package:url_launcher/url_launcher.dart';
 const double _maxDetour = 3.0;
 
 const String _kGoogleKey = String.fromEnvironment('GMAPS_KEY',
-    defaultValue: 'AIzaSyAEfseDw3PLdlu7JDTrDb5L58tr7wUJozA');
+    defaultValue: '');
 
 // One exterior polygon ring plus any interior rings (holes).
 class ZoneBoundaryPart {
