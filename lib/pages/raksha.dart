@@ -15,11 +15,13 @@ class Raksha extends StatefulWidget {
 }
 
 class _RakshaState extends State<Raksha> {
-  List pages = [
-    const HomePage(),
-    const MapPage(),
-    const ToolsPage(),
-  ];
+  // Only change from before: Home gets a callback so its
+  // "Plan a safer route" card can open the Navigate tab.
+  List<Widget> get pages => [
+        HomePage(onOpenNavigate: () => setState(() => _currentIndex = 1)),
+        const MapPage(),
+        const ToolsPage(),
+      ];
 
   var _currentIndex = 0;
 
