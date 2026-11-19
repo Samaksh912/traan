@@ -16,7 +16,8 @@ class _ProfilePageState extends State<ProfilePage> {
   String email = "john.doe@example.com";
   String contactNumber = "123-456-7890";
   String emergencyContact = "987-654-3210";
-  String profilePic = "assets/images/avtar.png"; // Placeholder for profile picture
+  String profilePic =
+      "assets/images/avatar.jpg"; // Placeholder for profile picture
 
   // Controllers to handle text input for updates
   TextEditingController nameController = TextEditingController();
@@ -93,7 +94,8 @@ class _ProfilePageState extends State<ProfilePage> {
                 subtitle: Text(contactNumber),
                 trailing: const Icon(Icons.edit),
                 onTap: () {
-                  _showEditDialog("Contact Number", contactController, (newValue) {
+                  _showEditDialog("Contact Number", contactController,
+                      (newValue) {
                     setState(() {
                       contactNumber = newValue;
                     });
@@ -109,7 +111,8 @@ class _ProfilePageState extends State<ProfilePage> {
                 subtitle: Text(emergencyContact),
                 trailing: const Icon(Icons.edit),
                 onTap: () {
-                  _showEditDialog("Emergency Contact", emergencyController, (newValue) {
+                  _showEditDialog("Emergency Contact", emergencyController,
+                      (newValue) {
                     setState(() {
                       emergencyContact = newValue;
                     });
@@ -129,7 +132,8 @@ class _ProfilePageState extends State<ProfilePage> {
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 32),
+                  padding:
+                      const EdgeInsets.symmetric(vertical: 16, horizontal: 32),
                 ),
                 child: const Text(
                   "Logout",
@@ -147,7 +151,8 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   // Function to show an edit dialog for changing values
-  void _showEditDialog(String field, TextEditingController controller, Function(String) onSave) {
+  void _showEditDialog(
+      String field, TextEditingController controller, Function(String) onSave) {
     showDialog(
       context: context,
       builder: (BuildContext context) {
@@ -190,7 +195,9 @@ class _ProfilePageState extends State<ProfilePage> {
       // Navigate to the LoginPage after sign out
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(builder: (context) =>  LoginPage()), // Ensure LoginPage is correctly initialized
+        MaterialPageRoute(
+            builder: (context) =>
+                LoginPage()), // Ensure LoginPage is correctly initialized
       );
     } catch (e) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -200,5 +207,4 @@ class _ProfilePageState extends State<ProfilePage> {
       );
     }
   }
-
 }
