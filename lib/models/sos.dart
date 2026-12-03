@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 
-import 'silent_sms.dart';
+import '../services/silent_sms.dart';
 
 /// Everything the SOS action needs besides the screen itself:
 /// where the user is, what the message says, and how it gets sent.
@@ -86,8 +86,8 @@ class SosService {
   }
 
   static Duration? _age(Position p) {
-    final DateTime? ts = p.timestamp;
-    if (ts == null || ts.year < 2000) return null;
+    final ts = p.timestamp;
+    if (ts.year < 2000) return null;
     final d = DateTime.now().difference(ts);
     return d.isNegative ? Duration.zero : d;
   }

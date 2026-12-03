@@ -8,8 +8,11 @@ import 'package:raksha/pages/profile.dart';
 import 'package:raksha/services/contacts_store.dart';
 import 'package:raksha/services/sos_service.dart';
 import 'package:raksha/tools/emergency_contacts.dart';
+import 'package:raksha/utils/circular_reveal_route.dart';
 import 'package:raksha/utils/colors.dart';
 import 'package:url_launcher/url_launcher.dart';
+
+import '../Map/map.dart';
 
 // ─── Shield Mode State ────────────────────────────────────────────────────────
 
@@ -74,6 +77,7 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
+  final GlobalKey _profileIconKey = GlobalKey();
   final ShieldModeState _shieldState = ShieldModeState();
   List<Map<String, String>> _contacts = [];
   // SOS runs in this order: 1) text everyone (silent), 2) WhatsApp the first
@@ -432,6 +436,30 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> _openProfile() async {
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    final renderBox =
+        _profileIconKey.currentContext?.findRenderObject() as RenderBox?;
+    final navBox =
+        Navigator.of(context).context.findRenderObject() as RenderBox?;
+    final screenSize = MediaQuery.sizeOf(context);
+    final Offset origin = renderBox != null && renderBox.hasSize
+        ? renderBox.localToGlobal(
+            renderBox.size.center(Offset.zero),
+            ancestor: navBox,
+          )
+        : Offset(screenSize.width / 2, screenSize.height / 2);
+
+    await Navigator.push(
+      context,
+      CircularRevealPageRoute(
+        origin: origin,
+        builder: (_) => const ProfilePage(),
+      ),
+    );
+    _loadContacts();
+  }
+
   Widget _buildHeader() {
     final name = _firstName();
     final greeting = name == null ? _greeting() : '${_greeting()}, $name';
@@ -439,11 +467,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     return Row(
       children: [
         InkWell(
+          key: _profileIconKey,
           customBorder: const CircleBorder(),
-          onTap: () => Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => const ProfilePage()),
-          ),
+          onTap: _openProfile,
           child: Container(
             width: 42,
             height: 42,
@@ -657,11 +683,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
+
   Widget _buildRouteCard() {
     const cardFill = Color(0xFFF4F5EF);
     const cardLine = Color(0xFFE3E7DD);
     const buttonFill = Color(0xFFD5E4CF);
     const greenInk = Color(0xFF1F5B33);
+
     return Material(
       color: cardFill,
       clipBehavior: Clip.antiAlias,
@@ -670,7 +698,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         side: const BorderSide(color: cardLine),
       ),
       child: InkWell(
-        onTap: widget.onOpenNavigate,
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => const MapPage(),
+            ),
+          );
+        },
         child: SizedBox(
           height: 140,
           child: Stack(
@@ -684,7 +719,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   fit: BoxFit.fitHeight,
                   alignment: Alignment.centerRight,
                   errorBuilder: (_, __, ___) =>
-                      const SizedBox(width: 160, child: _RouteArt()),
+                  const SizedBox(width: 160, child: _RouteArt()),
                 ),
               ),
               Padding(
@@ -699,8 +734,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         color: Color(0xFFDCE8D6),
                         shape: BoxShape.circle,
                       ),
-                      child: const Icon(Icons.pin_drop_outlined,
-                          color: greenInk, size: 24),
+                      child: const Icon(
+                        Icons.pin_drop_outlined,
+                        color: greenInk,
+                        size: 24,
+                      ),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -712,22 +750,26 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             const Text(
                               'Plan a safer route',
                               style: TextStyle(
-                                  fontSize: 15.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: _Ui.ink),
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w600,
+                                color: _Ui.ink,
+                              ),
                             ),
                             const SizedBox(height: 2),
                             const Text(
                               'Choose a route that prioritizes safety',
                               style: TextStyle(
-                                  fontSize: 12.5,
-                                  height: 1.3,
-                                  color: _Ui.muted),
+                                fontSize: 12.5,
+                                height: 1.3,
+                                color: _Ui.muted,
+                              ),
                             ),
                             const Spacer(),
                             Container(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 14, vertical: 8),
+                                horizontal: 14,
+                                vertical: 8,
+                              ),
                               decoration: BoxDecoration(
                                 color: buttonFill,
                                 borderRadius: BorderRadius.circular(20),
@@ -735,14 +777,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                               child: const Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Text('Navigate',
-                                      style: TextStyle(
-                                          fontSize: 13.5,
-                                          fontWeight: FontWeight.w600,
-                                          color: greenInk)),
+                                  Text(
+                                    'Navigate',
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: greenInk,
+                                    ),
+                                  ),
                                   SizedBox(width: 6),
-                                  Icon(Icons.arrow_forward,
-                                      size: 16, color: greenInk),
+                                  Icon(
+                                    Icons.arrow_forward,
+                                    size: 16,
+                                    color: greenInk,
+                                  ),
                                 ],
                               ),
                             ),
@@ -759,6 +807,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       ),
     );
   }
+
 
   Widget _buildContactsRow() {
     final n = _contacts.length;

@@ -179,6 +179,14 @@ class _MapPageState extends State<MapPage> {
   final MapController _mapController = MapController();
   final TextEditingController _searchController = TextEditingController();
 
+  // --- Auto-hide overlays while the map is being dragged ---
+  // A ValueNotifier (instead of setState) so only the overlays rebuild,
+  // not the whole page with its thousands of polygons.
+  final ValueNotifier<bool> _controlsHidden = ValueNotifier<bool>(false);
+  final Map<int, Offset> _pointerStart = {};
+  static const double _dragSlop = 10; // px of movement before we call it a drag
+  static const Duration _uiFade = Duration(milliseconds: 180);
+
   List<SafetyZone> _allZones = [];
   List<SafetyZone> _visibleZones = [];
   bool _isLoading = true;
@@ -225,6 +233,7 @@ class _MapPageState extends State<MapPage> {
     _searchController.dispose();
     _fromCtrl.dispose();
     _toCtrl.dispose();
+    _controlsHidden.dispose();
     super.dispose();
   }
 
@@ -968,6 +977,7 @@ class _MapPageState extends State<MapPage> {
     );
   }
 
+
   Widget _buildRouteTopPanel(double topPadding) {
     return Positioned(
       top: topPadding + 8,
@@ -990,15 +1000,32 @@ class _MapPageState extends State<MapPage> {
                       padding: EdgeInsets.fromLTRB(10, 4, 2, 4),
                       child: Row(
                         children: [
+                          // Back button
+                          IconButton(
+                            tooltip: 'Back to Home',
+                            icon: Icon(
+                              Icons.arrow_back,
+                              color: Colors.blue.shade900,
+                            ),
+                            onPressed: () {
+                              Navigator.pop(context);
+                            },
+                          ),
+
+                          // Starting and destination fields
                           Expanded(
                             child: Column(
                               children: [
-                                _routeField(_fromCtrl, 'Starting point', 0),
+                                _routeField(
+                                    _fromCtrl, 'Starting point', 0),
                                 Divider(height: 1),
-                                _routeField(_toCtrl, 'Where are you going?', 1),
+                                _routeField(
+                                    _toCtrl, 'Where are you going?', 1),
                               ],
                             ),
                           ),
+
+                          // Swap and Clear buttons
                           Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -1018,15 +1045,20 @@ class _MapPageState extends State<MapPage> {
                         ],
                       ),
                     ),
+
                     Divider(height: 1),
+
+                    // Hint strip
                     Padding(
-                      padding:
-                          EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      padding: EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 6),
                       child: _hintStrip(),
                     ),
                   ],
                 ),
               ),
+
+              // Location suggestions
               if (_suggestions.isNotEmpty)
                 Padding(
                   padding: EdgeInsets.only(top: 4),
@@ -1038,15 +1070,18 @@ class _MapPageState extends State<MapPage> {
                     child: Column(
                       children: _suggestions
                           .map((z) => ListTile(
-                                dense: true,
-                                leading: Icon(Icons.place_outlined,
-                                    size: 20, color: Colors.grey[700]),
-                                title: Text(_titleCase(z.name)),
-                                subtitle: z.state.trim().isEmpty
-                                    ? null
-                                    : Text(_titleCase(z.state)),
-                                onTap: () => _selectSuggestion(z),
-                              ))
+                        dense: true,
+                        leading: Icon(
+                          Icons.place_outlined,
+                          size: 20,
+                          color: Colors.grey[700],
+                        ),
+                        title: Text(_titleCase(z.name)),
+                        subtitle: z.state.trim().isEmpty
+                            ? null
+                            : Text(_titleCase(z.state)),
+                        onTap: () => _selectSuggestion(z),
+                      ))
                           .toList(),
                     ),
                   ),
@@ -1057,6 +1092,7 @@ class _MapPageState extends State<MapPage> {
       ),
     );
   }
+
 
   // ---- safety wording: higher score = safer ----
   String _safetyWord(double s) {
@@ -1618,246 +1654,315 @@ class _MapPageState extends State<MapPage> {
     }).toList(growable: false);
   }
 
+  void _onMapPointerDown(PointerDownEvent e) {
+    _pointerStart[e.pointer] = e.position;
+  }
+
+  void _onMapPointerMove(PointerMoveEvent e) {
+    if (_controlsHidden.value) return;
+    final start = _pointerStart[e.pointer];
+    // Only hide once the finger has actually moved, so plain taps
+    // (route taps, zone selection) don't make the UI flicker.
+    if (start != null && (e.position - start).distance > _dragSlop) {
+      _controlsHidden.value = true;
+    }
+  }
+
+  void _onMapPointerEnd(PointerEvent e) {
+    _pointerStart.remove(e.pointer);
+    // Bring the UI back as soon as the last finger leaves the screen.
+    if (_pointerStart.isEmpty) _controlsHidden.value = false;
+  }
+
+  /// Wraps a group of overlay widgets (Positioned children) so they fade and
+  /// slide out of the way while the map is being dragged, and ignore touches
+  /// while hidden.
+  Widget _autoHide({required bool fromTop, required List<Widget> children}) {
+    return Positioned.fill(
+      child: ValueListenableBuilder<bool>(
+        valueListenable: _controlsHidden,
+        child: Stack(children: children),
+        builder: (context, hidden, child) => IgnorePointer(
+          ignoring: hidden,
+          child: AnimatedSlide(
+            offset: hidden ? Offset(0, fromTop ? -0.3 : 0.4) : Offset.zero,
+            duration: _uiFade,
+            curve: Curves.easeOutCubic,
+            child: AnimatedOpacity(
+              opacity: hidden ? 0 : 1,
+              duration: _uiFade,
+              child: child,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final padding = MediaQuery.of(context).padding;
 
-    return Scaffold(
-      extendBodyBehindAppBar: true,
-      resizeToAvoidBottomInset: false,
-      body: _isLoading
-          ? Center(child: CircularProgressIndicator())
-          : Stack(
-              children: [
-                FlutterMap(
-                  mapController: _mapController,
-                  options: MapOptions(
-                    center: LatLng(20.5937, 78.9629),
-                    zoom: 5,
-                    minZoom: 4,
-                    maxZoom: 18,
-                    onTap: (_, point) {
-                      FocusScope.of(context).unfocus();
-                      if (_routeMode) {
-                        _handleRouteTap(point);
-                        return;
-                      }
+    return PopScope(
+      canPop: true,
+      child: Scaffold(
+        extendBodyBehindAppBar: true,
+        resizeToAvoidBottomInset: false,
+        body: _isLoading
+            ? Center(child: CircularProgressIndicator())
+            : Stack(
+                children: [
 
-                      for (final zone in _visibleZones) {
-                        if (_zoneContainsPoint(zone, point)) {
-                          _isolateZone(zone);
-                          break;
-                        }
-                      }
-                    },
-                  ),
-                  children: [
-                    TileLayer(
-                      urlTemplate:
-                          'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                      userAgentPackageName: 'com.example.raksha',
-                    ),
-                    PolygonLayer(
-                      // Skip polygons that are completely outside the viewport.
-                      polygonCulling: true,
-                      polygons: _buildZonePolygons(),
-                    ),
-                    PolylineLayer(
-                      polylines: _routeLines(),
-                    ),
-                    MarkerLayer(
-                      markers: [
-                        if (_from != null && _fromAddress == null)
-                          Marker(
-                            point: _from!,
-                            width: 22,
-                            height: 22,
-                            builder: (_) => _pinDot(Colors.blue.shade800),
-                          ),
-                        if (_to != null && _toAddress == null)
-                          Marker(
-                            point: _to!,
-                            width: 40,
-                            height: 40,
-                            builder: (_) => Transform.translate(
-                              offset: Offset(0, -17),
-                              child: Icon(Icons.location_on,
-                                  size: 40, color: Colors.blue.shade800),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-
-                // ROUTE PLANNER TOP PANEL (replaces the search bar in route mode)
-                if (_routeMode) _buildRouteTopPanel(padding.top),
-
-                // TOP BAR
-                if (!_routeMode)
-                  Positioned(
-                    top: padding.top + 10,
-                    left: 16,
-                    right: 16,
-                    child: Column(
-                      children: [
-                        Container(
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(12),
-                            boxShadow: [
-                              BoxShadow(
-                                  color: Colors.black12,
-                                  blurRadius: 10,
-                                  offset: Offset(0, 4))
-                            ],
-                          ),
-                          child: TextField(
-                            controller: _searchController,
-                            decoration: InputDecoration(
-                              hintText: "Search district...",
-                              border: InputBorder.none,
-                              contentPadding: EdgeInsets.symmetric(
-                                  horizontal: 16, vertical: 14),
-                              prefixIcon:
-                                  Icon(Icons.search, color: Colors.grey),
-                              suffixIcon: _searchController.text.isNotEmpty
-                                  ? IconButton(
-                                      icon:
-                                          Icon(Icons.close, color: Colors.grey),
-                                      onPressed: _resetView,
-                                    )
-                                  : null,
-                            ),
-                            onSubmitted: (_) => _performSearch(),
-                            onChanged: (val) {
-                              if (val.isEmpty) setState(() {});
-                            },
-                            textInputAction: TextInputAction.search,
-                          ),
+                  Listener(
+                    behavior: HitTestBehavior.translucent,
+                    onPointerDown: _onMapPointerDown,
+                    onPointerMove: _onMapPointerMove,
+                    onPointerUp: _onMapPointerEnd,
+                    onPointerCancel: _onMapPointerEnd,
+                    child:
+                      FlutterMap(
+                        mapController: _mapController,
+                        options: MapOptions(
+                          center: LatLng(20.5937, 78.9629),
+                          zoom: 5,
+                          minZoom: 4,
+                          maxZoom: 18,
+                          onTap: (_, point) {
+                            FocusScope.of(context).unfocus();
+                            if (_routeMode) {
+                              _handleRouteTap(point);
+                              return;
+                            }
+      
+                            for (final zone in _visibleZones) {
+                              if (_zoneContainsPoint(zone, point)) {
+                                _isolateZone(zone);
+                                break;
+                              }
+                            }
+                          },
                         ),
-                        SizedBox(height: 10),
-                        if (!_isFocusedMode && _searchController.text.isEmpty)
-                          SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(
-                              children: [
-                                _filterChip('Safe', Colors.green),
-                                SizedBox(width: 8),
-                                _filterChip('Moderate', Colors.orange),
-                                SizedBox(width: 8),
-                                _filterChip('Unsafe', Colors.red),
-                              ],
-                            ),
+                        children: [
+                          TileLayer(
+                            urlTemplate:
+                                'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                            userAgentPackageName: 'com.example.raksha',
                           ),
-                      ],
-                    ),
-                  ),
-
-                // NEW "MY LOCATION" BUTTON
-                // Positioned above the bottom panel
-                // ROUTE PLANNER BOTTOM PANEL
-                if (_routeMode) _buildRouteBottomPanel(padding.bottom),
-
-                if (!_isFocusedMode && !_routeMode)
-                  Positioned(
-                    bottom: padding.bottom + 100, // Above the legend
-                    right: 16,
-                    child: FloatingActionButton(
-                      onPressed:
-                          _isLocating ? null : _handleFindNearestDistrict,
-                      backgroundColor: Colors.white,
-                      foregroundColor: Colors.blue.shade900,
-                      child: _isLocating
-                          ? SizedBox(
-                              width: 24,
-                              height: 24,
-                              child: CircularProgressIndicator(strokeWidth: 2))
-                          : Icon(Icons.my_location),
-                    ),
-                  ),
-
-                // BOTTOM BAR (Legend & Stats)
-                if (!_isFocusedMode && !_routeMode)
-                  Positioned(
-                    bottom: padding.bottom + 20,
-                    left: 16,
-                    right: 16,
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Container(
-                          padding: EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.95),
-                            borderRadius: BorderRadius.circular(12),
-                            boxShadow: [
-                              BoxShadow(blurRadius: 8, color: Colors.black12)
+                          PolygonLayer(
+                            // Skip polygons that are completely outside the viewport.
+                            polygonCulling: true,
+                            polygons: _buildZonePolygons(),
+                          ),
+                          PolylineLayer(
+                            polylines: _routeLines(),
+                          ),
+                          MarkerLayer(
+                            markers: [
+                              if (_from != null && _fromAddress == null)
+                                Marker(
+                                  point: _from!,
+                                  width: 22,
+                                  height: 22,
+                                  builder: (_) => _pinDot(Colors.blue.shade800),
+                                ),
+                              if (_to != null && _toAddress == null)
+                                Marker(
+                                  point: _to!,
+                                  width: 40,
+                                  height: 40,
+                                  builder: (_) => Transform.translate(
+                                    offset: Offset(0, -17),
+                                    child: Icon(Icons.location_on,
+                                        size: 40, color: Colors.blue.shade800),
+                                  ),
+                                ),
                             ],
                           ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text('Safety Levels',
-                                  style: TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 10,
-                                      color: Colors.grey[700])),
-                              SizedBox(height: 6),
-                              _legendItem(Colors.green, 'Safe'),
-                              _legendItem(Colors.orange, 'Moderate'),
-                              _legendItem(Colors.red, 'Unsafe'),
-                            ],
-                          ),
-                        ),
-                        Container(
-                          padding:
-                              EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: Colors.blue.shade800,
-                            borderRadius: BorderRadius.circular(20),
-                            boxShadow: [
-                              BoxShadow(
-                                  blurRadius: 8,
-                                  color: Colors.blue.withOpacity(0.3))
-                            ],
-                          ),
-                          child: Text(
-                            '${_visibleZones.length} Zones',
-                            style: TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 13),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                // BACK TO MAP Button
-                if (_isFocusedMode && !_routeMode)
-                  Positioned(
-                    bottom: padding.bottom + 20,
-                    right: 16,
-                    left: 16,
-                    child: ElevatedButton.icon(
-                      onPressed: _resetView,
-                      icon: Icon(Icons.map),
-                      label: Text("Show All Districts"),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.white,
-                        foregroundColor: Colors.blue.shade900,
-                        padding: EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12)),
-                        elevation: 4,
+                        ],
                       ),
-                    ),
                   ),
-              ],
-            ),
+      
+                  // TOP OVERLAYS: hidden while dragging the map
+                  _autoHide(
+                    fromTop: true,
+                    children: [
+                      // ROUTE PLANNER TOP PANEL (replaces the search bar in route mode)
+                      if (_routeMode) _buildRouteTopPanel(padding.top),
+      
+                      // TOP BAR
+                      if (!_routeMode)
+                        Positioned(
+                          top: padding.top + 10,
+                          left: 16,
+                          right: 16,
+                          child: Column(
+                            children: [
+                              Container(
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(12),
+                                  boxShadow: [
+                                    BoxShadow(
+                                        color: Colors.black12,
+                                        blurRadius: 10,
+                                        offset: Offset(0, 4))
+                                  ],
+                                ),
+                                child: TextField(
+                                  controller: _searchController,
+                                  decoration: InputDecoration(
+                                    hintText: "Search district...",
+                                    border: InputBorder.none,
+                                    contentPadding: EdgeInsets.symmetric(
+                                        horizontal: 16, vertical: 14),
+                                    prefixIcon:
+                                        Icon(Icons.search, color: Colors.grey),
+                                    suffixIcon: _searchController.text.isNotEmpty
+                                        ? IconButton(
+                                            icon:
+                                                Icon(Icons.close, color: Colors.grey),
+                                            onPressed: _resetView,
+                                          )
+                                        : null,
+                                  ),
+                                  onSubmitted: (_) => _performSearch(),
+                                  onChanged: (val) {
+                                    if (val.isEmpty) setState(() {});
+                                  },
+                                  textInputAction: TextInputAction.search,
+                                ),
+                              ),
+                              SizedBox(height: 10),
+                              if (!_isFocusedMode && _searchController.text.isEmpty)
+                                SingleChildScrollView(
+                                  scrollDirection: Axis.horizontal,
+                                  child: Row(
+                                    children: [
+                                      _filterChip('Safe', Colors.green),
+                                      SizedBox(width: 8),
+                                      _filterChip('Moderate', Colors.orange),
+                                      SizedBox(width: 8),
+                                      _filterChip('Unsafe', Colors.red),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+      
+                  // BOTTOM OVERLAYS: hidden while dragging the map
+                  _autoHide(
+                    fromTop: false,
+                    children: [
+                      // NEW "MY LOCATION" BUTTON
+                      // Positioned above the bottom panel
+                      // ROUTE PLANNER BOTTOM PANEL
+                      if (_routeMode) _buildRouteBottomPanel(padding.bottom),
+      
+                      if (!_isFocusedMode && !_routeMode)
+                        Positioned(
+                          bottom: padding.bottom + 100, // Above the legend
+                          right: 16,
+                          child: FloatingActionButton(
+                            onPressed:
+                                _isLocating ? null : _handleFindNearestDistrict,
+                            backgroundColor: Colors.white,
+                            foregroundColor: Colors.blue.shade900,
+                            child: _isLocating
+                                ? SizedBox(
+                                    width: 24,
+                                    height: 24,
+                                    child: CircularProgressIndicator(strokeWidth: 2))
+                                : Icon(Icons.my_location),
+                          ),
+                        ),
+      
+                      // BOTTOM BAR (Legend & Stats)
+                      if (!_isFocusedMode && !_routeMode)
+                        Positioned(
+                          bottom: padding.bottom + 20,
+                          left: 16,
+                          right: 16,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Container(
+                                padding: EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withOpacity(0.95),
+                                  borderRadius: BorderRadius.circular(12),
+                                  boxShadow: [
+                                    BoxShadow(blurRadius: 8, color: Colors.black12)
+                                  ],
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text('Safety Levels',
+                                        style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 10,
+                                            color: Colors.grey[700])),
+                                    SizedBox(height: 6),
+                                    _legendItem(Colors.green, 'Safe'),
+                                    _legendItem(Colors.orange, 'Moderate'),
+                                    _legendItem(Colors.red, 'Unsafe'),
+                                  ],
+                                ),
+                              ),
+                              Container(
+                                padding:
+                                    EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: Colors.blue.shade800,
+                                  borderRadius: BorderRadius.circular(20),
+                                  boxShadow: [
+                                    BoxShadow(
+                                        blurRadius: 8,
+                                        color: Colors.blue.withOpacity(0.3))
+                                  ],
+                                ),
+                                child: Text(
+                                  '${_visibleZones.length} Zones',
+                                  style: TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+      
+                      // BACK TO MAP Button
+                      if (_isFocusedMode && !_routeMode)
+                        Positioned(
+                          bottom: padding.bottom + 20,
+                          right: 16,
+                          left: 16,
+                          child: ElevatedButton.icon(
+                            onPressed: _resetView,
+                            icon: Icon(Icons.map),
+                            label: Text("Show All Districts"),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.white,
+                              foregroundColor: Colors.blue.shade900,
+                              padding: EdgeInsets.symmetric(vertical: 14),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12)),
+                              elevation: 4,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+      ),
     );
   }
 

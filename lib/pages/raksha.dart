@@ -43,39 +43,9 @@ class _RakshaState extends State<Raksha> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      extendBody: true,
+
       body: pages[_currentIndex],
-      bottomNavigationBar: CurvedNavigationBar(
-        color: Colors.black87,
-        index: _currentIndex,
-        backgroundColor: Color(ColorsValue().primary),
-        height: 60,
-        items: [
-          Icon(
-            Boxicons.bx_home,
-            color: _currentIndex == 0
-                ? Color(ColorsValue().secondary)
-                : Colors.grey,
-          ),
-          Icon(
-            Boxicons.bx_map,
-            color: _currentIndex == 1
-                ? Color(ColorsValue().secondary)
-                : Colors.grey,
-          ),
-          Icon(
-            Boxicons.bx_shield,
-            color: _currentIndex == 2
-                ? Color(ColorsValue().secondary)
-                : Colors.grey,
-          ),
-        ],
-        onTap: (index) {
-          setState(() {
-            _currentIndex = index;
-          });
-        },
-      ),
+
     );
   }
 }
