@@ -54,6 +54,11 @@ dependencies:
   http: ^0.13.6
   geolocator: ^14.0.2
   home_widget: ^0.6.0
+  record: ^6.2.1
+  audioplayers: ^6.7.1
+  camera: 0.11.0+2
+  camera_android_camerax: 0.6.10+3
+  video_player: ^2.11.1
 
 dev_dependencies:
   flutter_test:

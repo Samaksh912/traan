@@ -35,6 +35,7 @@ Traan combines a Python-based data science backend with a Flutter mobile fronten
 | 📰 **News Feed** | Curated safety-related news and updates for women |
 | 👥 **Community Forum** | Collaborative space for sharing experiences, safety tips, and support |
 | 🆘 **Emergency SOS** | One-tap emergency contact notifications with location sharing (WhatsApp, Call) |
+| 🛡️ **Shield Mode** | On-device audio/video recording and live coordinate updates, controlled from the Home screen |
 | 🔐 **Authentication** | Secure Firebase Auth with Google Sign-In and email/password support |
 | 📍 **Real-time Geolocation** | Live location tracking for contextual safety information and emergency response |
 | 🏠 **Home Widget** | Quick-access home screen widget for instant safety updates |
@@ -221,6 +222,15 @@ Bottom navigation using `curved_navigation_bar` for intuitive, modern user exper
 - One-tap emergency notifications via multiple channels (WhatsApp with location, direct calling)
 - Real-time location sharing with trusted contacts
 - Customizable emergency contact list
+
+### Shield Mode
+- Start and stop audio recording from the Shield Mode panel. Audio recordings are saved in app-private storage and can be played or deleted in the app.
+- Open the video recorder to capture video while the app is in the foreground. Video recording has no audio; leaving the recorder stops an active capture.
+- Enable live location to fetch and display coordinates immediately and then about every 4 seconds. Location updates stop when disabled.
+- Audio and video capture cannot run simultaneously. Starting video stops audio; audio does not restart automatically when the video session ends.
+- Recordings and live coordinates stay on the device; Shield Mode does not upload or send them.
+- Microphone, camera, and location permissions are requested when their respective features are used. Background audio/location behavior depends on platform permissions and OS policies; location delivery may be delayed, and video is foreground-only.
+- On Android, active audio/location features show an ongoing Shield Mode notification. On iOS, background audio/location capabilities are enabled, but background location requires Always authorization.
 
 ### Community Engagement
 - User forum for sharing safety experiences and advice

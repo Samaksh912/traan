@@ -5,7 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_phone_direct_caller/flutter_phone_direct_caller.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:raksha/pages/profile.dart';
+import 'package:raksha/pages/shield_recordings_page.dart';
+import 'package:raksha/pages/shield_video_page.dart';
+import 'package:raksha/models/shield_recording.dart';
 import 'package:raksha/services/contacts_store.dart';
+import 'package:raksha/services/shield_mode_controller.dart';
 import 'package:raksha/services/sos_service.dart';
 import 'package:raksha/tools/emergency_contacts.dart';
 import 'package:raksha/utils/circular_reveal_route.dart';
@@ -13,40 +17,6 @@ import 'package:raksha/utils/colors.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../Map/map.dart';
-
-// ─── Shield Mode State ────────────────────────────────────────────────────────
-
-class ShieldModeState extends ChangeNotifier {
-  bool _shieldActive = false;
-  bool _audioEnabled = true;
-  bool _videoEnabled = true;
-  bool _locationEnabled = true;
-
-  bool get shieldActive => _shieldActive;
-  bool get audioEnabled => _audioEnabled;
-  bool get videoEnabled => _videoEnabled;
-  bool get locationEnabled => _locationEnabled;
-
-  void toggleShield() {
-    _shieldActive = !_shieldActive;
-    notifyListeners();
-  }
-
-  void toggleAudio() {
-    _audioEnabled = !_audioEnabled;
-    notifyListeners();
-  }
-
-  void toggleVideo() {
-    _videoEnabled = !_videoEnabled;
-    notifyListeners();
-  }
-
-  void toggleLocation() {
-    _locationEnabled = !_locationEnabled;
-    notifyListeners();
-  }
-}
 
 // ─── Look & feel ────────────────────────────────────────────────────────────
 
@@ -78,7 +48,7 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   final GlobalKey _profileIconKey = GlobalKey();
-  final ShieldModeState _shieldState = ShieldModeState();
+  final ShieldModeController _shieldState = ShieldModeController.instance;
   List<Map<String, String>> _contacts = [];
   // SOS runs in this order: 1) text everyone (silent), 2) WhatsApp the first
   // contact, 3) call the first contact. Steps 2 and 3 need another app on
@@ -91,16 +61,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _shieldState.addListener(() {
-      if (mounted) setState(() {});
-    });
+    _shieldState.addListener(_onShieldChanged);
+    unawaited(_shieldState.refreshRecordings());
     _loadContacts();
+  }
+
+  void _onShieldChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _shieldState.dispose();
+    _shieldState.removeListener(_onShieldChanged);
     SosService.stopTracking();
     super.dispose();
   }
@@ -367,13 +340,52 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   // ─── Shield ───────────────────────────────────────────────────────────────
 
-  void _openShieldModeSheet() {
-    showModalBottomSheet(
+  Future<void> _openShieldModeSheet() async {
+    _shieldState.clearError();
+    final openVideo = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => _ShieldModeSheet(shieldState: _shieldState),
+      builder: (_) => _ShieldModeSheet(
+        shieldState: _shieldState,
+        onOpenRecordings: _openShieldRecordings,
+      ),
     );
+    if (!mounted) return;
+    final error = _shieldState.lastError;
+    if (error != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error)),
+      );
+    }
+    if (openVideo != true ||
+        !_shieldState.shieldActive ||
+        !_shieldState.videoEnabled) {
+      return;
+    }
+
+    await Navigator.of(context).push<ShieldRecording?>(
+      MaterialPageRoute(
+        builder: (_) => ShieldVideoPage(
+          service: _shieldState.createVideoService(),
+        ),
+      ),
+    );
+    if (!mounted) return;
+    await _shieldState.finishVideoSession();
+    await _shieldState.refreshRecordings();
+  }
+
+  Future<void> _openShieldRecordings() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ShieldRecordingsPage(
+          store: ShieldModeController.instance.recordingsStore,
+          onChanged: () => _shieldState.refreshRecordings(),
+        ),
+      ),
+    );
+    await _shieldState.refreshRecordings();
   }
 
   // ─── Build ────────────────────────────────────────────────────────────────
@@ -683,7 +695,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-
   Widget _buildRouteCard() {
     const cardFill = Color(0xFFF4F5EF);
     const cardLine = Color(0xFFE3E7DD);
@@ -719,7 +730,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   fit: BoxFit.fitHeight,
                   alignment: Alignment.centerRight,
                   errorBuilder: (_, __, ___) =>
-                  const SizedBox(width: 160, child: _RouteArt()),
+                      const SizedBox(width: 160, child: _RouteArt()),
                 ),
               ),
               Padding(
@@ -807,7 +818,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       ),
     );
   }
-
 
   Widget _buildContactsRow() {
     final n = _contacts.length;
@@ -1168,8 +1178,12 @@ class _SosCountdownDialogState extends State<_SosCountdownDialog> {
 // ─── Shield Mode Bottom Sheet ─────────────────────────────────────────────────
 
 class _ShieldModeSheet extends StatefulWidget {
-  final ShieldModeState shieldState;
-  const _ShieldModeSheet({required this.shieldState});
+  final ShieldModeController shieldState;
+  final Future<void> Function() onOpenRecordings;
+  const _ShieldModeSheet({
+    required this.shieldState,
+    required this.onOpenRecordings,
+  });
 
   @override
   State<_ShieldModeSheet> createState() => _ShieldModeSheetState();
@@ -1180,213 +1194,360 @@ class _ShieldModeSheetState extends State<_ShieldModeSheet> {
   late bool _audio;
   late bool _video;
   late bool _location;
+  bool _busy = false;
 
   @override
   void initState() {
     super.initState();
+    widget.shieldState.addListener(_onControllerChanged);
     _shieldActive = widget.shieldState.shieldActive;
     _audio = widget.shieldState.audioEnabled;
     _video = widget.shieldState.videoEnabled;
     _location = widget.shieldState.locationEnabled;
   }
 
-  void _applyAndClose() {
-    // Sync state back to shared state object
-    if (_shieldActive != widget.shieldState.shieldActive)
-      widget.shieldState.toggleShield();
-    if (_audio != widget.shieldState.audioEnabled)
-      widget.shieldState.toggleAudio();
-    if (_video != widget.shieldState.videoEnabled)
-      widget.shieldState.toggleVideo();
-    if (_location != widget.shieldState.locationEnabled)
-      widget.shieldState.toggleLocation();
-    Navigator.pop(context);
+  @override
+  void dispose() {
+    widget.shieldState.removeListener(_onControllerChanged);
+    super.dispose();
+  }
+
+  void _onControllerChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _applyAndClose() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await widget.shieldState.applyPreferences(
+        active: _shieldActive,
+        audio: _audio,
+        video: _video,
+        location: _location,
+      );
+      if (mounted) Navigator.pop(context, _shieldActive && _video);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not update Shield Mode: $error')),
+      );
+    }
+  }
+
+  Future<void> _openRecordings() async {
+    await widget.onOpenRecordings();
+    if (mounted) await widget.shieldState.refreshRecordings();
+  }
+
+  Future<void> _openLocationSettings() async {
+    final error = widget.shieldState.lastError?.toLowerCase() ?? '';
+    if (error.contains('location services') ||
+        error.contains('turn on location')) {
+      await Geolocator.openLocationSettings();
+    } else {
+      await Geolocator.openAppSettings();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return Container(
+      constraints:
+          BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.9),
       decoration: const BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
-      padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // Handle bar
-          Container(
-            width: 40,
-            height: 4,
-            decoration: BoxDecoration(
-              color: Colors.grey.shade300,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          const SizedBox(height: 20),
-
-          // Header
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: _shieldActive
-                      ? const Color(0xFF1565C0)
-                      : Colors.grey.shade200,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Icon(
-                  Icons.shield,
-                  color: _shieldActive ? Colors.white : Colors.grey.shade500,
-                  size: 22,
-                ),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Handle bar
+            Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: Colors.grey.shade300,
+                borderRadius: BorderRadius.circular(2),
               ),
-              const SizedBox(width: 14),
-              Expanded(
+            ),
+            const SizedBox(height: 20),
+
+            // Header
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: _shieldActive
+                        ? const Color(0xFF1565C0)
+                        : Colors.grey.shade200,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Icon(
+                    Icons.shield,
+                    color: _shieldActive ? Colors.white : Colors.grey.shade500,
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        "Shield Mode",
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.black87,
+                        ),
+                      ),
+                      Text(
+                        "Live tracking & recording protection",
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: Colors.grey.shade500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                // Master toggle
+                Switch(
+                  value: _shieldActive,
+                  onChanged: _busy
+                      ? null
+                      : (val) => setState(() => _shieldActive = val),
+                  activeThumbColor: const Color(0xFF1565C0),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 24),
+            const Divider(height: 1),
+            const SizedBox(height: 20),
+
+            // Tracker options
+            AnimatedOpacity(
+              opacity: _shieldActive ? 1.0 : 0.4,
+              duration: const Duration(milliseconds: 300),
+              child: AbsorbPointer(
+                absorbing: !_shieldActive || _busy,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      "Shield Mode",
+                    Text(
+                      "Choose what to track",
                       style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.black87,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.grey.shade600,
+                        letterSpacing: 0.5,
                       ),
                     ),
-                    Text(
-                      "Live tracking & recording protection",
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: Colors.grey.shade500,
-                      ),
+                    const SizedBox(height: 14),
+                    _TrackerTile(
+                      icon: Icons.mic_rounded,
+                      iconColor: const Color(0xFFE53935),
+                      iconBg: const Color(0xFFFFEBEE),
+                      title: "Audio Recording",
+                      subtitle:
+                          "Records to this device; continues in the background where supported.",
+                      value: _audio,
+                      onChanged: (val) => setState(() {
+                        _audio = val;
+                        if (val) _video = false;
+                      }),
+                    ),
+                    const SizedBox(height: 12),
+                    _TrackerTile(
+                      icon: Icons.videocam_rounded,
+                      iconColor: const Color(0xFF7B1FA2),
+                      iconBg: const Color(0xFFF3E5F5),
+                      title: "Video Recording",
+                      subtitle:
+                          "Records with the selected camera while this screen stays open; no audio.",
+                      value: _video,
+                      onChanged: (val) => setState(() {
+                        _video = val;
+                        if (val) _audio = false;
+                      }),
+                    ),
+                    const SizedBox(height: 12),
+                    _TrackerTile(
+                      icon: Icons.location_on_rounded,
+                      iconColor: const Color(0xFF2E7D32),
+                      iconBg: const Color(0xFFE8F5E9),
+                      title: "Live Location",
+                      subtitle:
+                          "Fetches coordinates about every 4 seconds; keeps them on this device.",
+                      value: _location,
+                      onChanged: (val) => setState(() => _location = val),
                     ),
                   ],
                 ),
               ),
-              // Master toggle
-              Switch(
-                value: _shieldActive,
-                onChanged: (val) => setState(() => _shieldActive = val),
-                activeColor: const Color(0xFF1565C0),
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 24),
-          const Divider(height: 1),
-          const SizedBox(height: 20),
-
-          // Tracker options
-          AnimatedOpacity(
-            opacity: _shieldActive ? 1.0 : 0.4,
-            duration: const Duration(milliseconds: 300),
-            child: AbsorbPointer(
-              absorbing: !_shieldActive,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    "Choose what to track",
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.grey.shade600,
-                      letterSpacing: 0.5,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  _TrackerTile(
-                    icon: Icons.mic_rounded,
-                    iconColor: const Color(0xFFE53935),
-                    iconBg: const Color(0xFFFFEBEE),
-                    title: "Audio Recording",
-                    subtitle: "Captures ambient sound discreetly",
-                    value: _audio,
-                    onChanged: (val) => setState(() => _audio = val),
-                  ),
-                  const SizedBox(height: 12),
-                  _TrackerTile(
-                    icon: Icons.videocam_rounded,
-                    iconColor: const Color(0xFF7B1FA2),
-                    iconBg: const Color(0xFFF3E5F5),
-                    title: "Video Recording",
-                    subtitle: "Records front or rear camera feed",
-                    value: _video,
-                    onChanged: (val) => setState(() => _video = val),
-                  ),
-                  const SizedBox(height: 12),
-                  _TrackerTile(
-                    icon: Icons.location_on_rounded,
-                    iconColor: const Color(0xFF2E7D32),
-                    iconBg: const Color(0xFFE8F5E9),
-                    title: "Live Location",
-                    subtitle: "Shares real-time GPS coordinates",
-                    value: _location,
-                    onChanged: (val) => setState(() => _location = val),
-                  ),
-                ],
-              ),
             ),
-          ),
 
-          const SizedBox(height: 28),
+            const SizedBox(height: 28),
 
-          // Status chip row (dummy indicators)
-          if (_shieldActive)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: BoxDecoration(
-                color: const Color(0xFFE3F2FD),
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.info_outline,
-                      color: Color(0xFF1565C0), size: 16),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      "Data is stored locally and shared only with your trusted contacts.",
-                      style: const TextStyle(
-                        color: Color(0xFF1565C0),
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
+            AnimatedBuilder(
+              animation: widget.shieldState,
+              builder: (context, _) {
+                final position = widget.shieldState.latestPosition;
+                final updatedAt = widget.shieldState.positionUpdatedAt;
+                return Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE3F2FD),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            widget.shieldState.shieldActive
+                                ? Icons.shield
+                                : Icons.info_outline,
+                            color: const Color(0xFF1565C0),
+                            size: 18,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              widget.shieldState.shieldActive
+                                  ? 'Shield Mode is active'
+                                  : 'Nothing is recording or tracking',
+                              style: const TextStyle(
+                                color: Color(0xFF1565C0),
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
+                      const SizedBox(height: 8),
+                      Text(
+                        widget.shieldState.isAudioRecording
+                            ? 'Audio recording is active.'
+                            : 'Audio recording is off.',
+                        style: const TextStyle(color: Color(0xFF244A7B)),
+                      ),
+                      if (_video && _shieldActive)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 4),
+                          child: Text(
+                            'Video opens in a foreground recording screen; audio stays off.',
+                            style: TextStyle(color: Color(0xFF244A7B)),
+                          ),
+                        ),
+                      if (_location && _shieldActive) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          widget.shieldState.isLocationTracking
+                              ? position == null
+                                  ? 'Waiting for a location fix…'
+                                  : '${position.latitude.toStringAsFixed(6)}, ${position.longitude.toStringAsFixed(6)}'
+                              : 'Location tracking is not active.',
+                          style: const TextStyle(color: Color(0xFF244A7B)),
+                        ),
+                        if (updatedAt != null)
+                          Text(
+                            'Updated ${updatedAt.toLocal().toString().substring(11, 19)}',
+                            style: const TextStyle(
+                              color: Color(0xFF244A7B),
+                              fontSize: 12,
+                            ),
+                          ),
+                        const Text(
+                          'Background update timing may be limited by your phone.',
+                          style: TextStyle(
+                            color: Color(0xFF244A7B),
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                      if (widget.shieldState.lastError != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          widget.shieldState.lastError!,
+                          style: TextStyle(color: Colors.red.shade800),
+                        ),
+                        TextButton(
+                          onPressed: _openLocationSettings,
+                          child: const Text('Open device settings'),
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Recordings and coordinates stay on this device. Nothing is uploaded or sent to contacts.',
+                        style: TextStyle(
+                          color: Color(0xFF1565C0),
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+                );
+              },
+            ),
+
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _busy ? null : _openRecordings,
+              icon: const Icon(Icons.folder_open),
+              label: Text(
+                'View local recordings (${widget.shieldState.recordings.length})',
               ),
             ),
 
-          const SizedBox(height: 20),
+            const SizedBox(height: 20),
 
-          // Apply button
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              onPressed: _applyAndClose,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF1565C0),
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
+            // Apply button
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: _busy ? null : _applyAndClose,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF1565C0),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  elevation: 0,
                 ),
-                elevation: 0,
-              ),
-              child: Text(
-                _shieldActive ? "Activate Shield Mode" : "Save Preferences",
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.3,
-                ),
+                child: _busy
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2,
+                        ),
+                      )
+                    : Text(
+                        _shieldActive
+                            ? "Activate Shield Mode"
+                            : "Save Preferences",
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.3,
+                        ),
+                      ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1419,10 +1580,11 @@ class _TrackerTile extends StatelessWidget {
       duration: const Duration(milliseconds: 250),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       decoration: BoxDecoration(
-        color: value ? iconBg.withOpacity(0.5) : Colors.grey.shade50,
+        color: value ? iconBg.withValues(alpha: 0.5) : Colors.grey.shade50,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: value ? iconColor.withOpacity(0.3) : Colors.grey.shade200,
+          color:
+              value ? iconColor.withValues(alpha: 0.3) : Colors.grey.shade200,
           width: 1.5,
         ),
       ),
@@ -1461,7 +1623,7 @@ class _TrackerTile extends StatelessWidget {
           Switch(
             value: value,
             onChanged: onChanged,
-            activeColor: iconColor,
+            activeThumbColor: iconColor,
           ),
         ],
       ),

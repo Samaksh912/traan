@@ -24,6 +24,19 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Shield Mode records audio only when you activate audio recording.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Shield Mode uses the camera only while you are on the video recording screen.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Shield Mode fetches your coordinates only while you activate live location.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Shield Mode needs background location access to continue updates while the app is backgrounded.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+		<string>location</string>
+	</array>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>
